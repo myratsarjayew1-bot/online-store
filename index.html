@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="tk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>(function(){var u=navigator.userAgent;if(/\bwv\b/.test(u)||window.AppInventor){var m=document.querySelector('meta[name=viewport]');if(m)m.content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"}})()</script>
+<meta name="theme-color" content="#16853a">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#16853a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<title>Online Store</title>
+<meta name="description" content="Online Store – amatly bahada harytlar, gapyňyzda töleg.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%9B%8D%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/shop.css">
+</head><body>
+<div id="intro"><div class="lg"><span id="it"></span><i></i></div></div>
+<script>(function(){var d=document.getElementById("intro"),s="Online Store",n=0;try{if(sessionStorage.getItem("seen")||matchMedia("(prefers-reduced-motion:reduce)").matches){d.remove();return}sessionStorage.setItem("seen","1")}catch(e){}var t=setInterval(function(){document.getElementById("it").textContent=s.slice(0,++n);if(n>=s.length){clearInterval(t);setTimeout(function(){d.style.opacity=0;setTimeout(function(){d.remove()},600)},900)}},120)})()</script>
+<div id="app"></div><div id="cp"></div><div id="lb"></div><div class="tt" id="tt"></div>
+<script src="assets/data.js"></script><script src="assets/firebase-config.js"></script>
+<script src="assets/store.js"></script>
+<script src="assets/app.js"></script>
+<script>
+/* PWA: register service worker on secure Firebase Hosting only. */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" })
+      .then(function (registration) {
+        console.log("Online Store PWA worker:", registration.scope);
+      })
+      .catch(function (error) {
+        console.error("PWA worker registration failed:", error);
+      });
+  });
+}
+</script>
+\n</body></html>

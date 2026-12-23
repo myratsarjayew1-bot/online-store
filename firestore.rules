@@ -1,0 +1,59 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1) Create the admin user in Firebase console > Authentication, copy its UID and paste it below.
+    function isAdmin() { return request.auth != null && request.auth.uid in ['D17gyik9zyVHhX60Z1M2t3G5bDv1']; }
+    function blockedList() { return exists(/databases/$(database)/documents/settings/private) ? get(/databases/$(database)/documents/settings/private).data.get('blocked', []) : []; }
+
+    // Public catalogue: everyone reads, only admin writes
+    match /products/{id}   { allow read: if true; allow write: if isAdmin(); }
+    match /categories/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /ads/{id}        { allow read: if true; allow write: if isAdmin(); }
+    match /settings/public  { allow read: if true; allow write: if isAdmin(); }
+    match /settings/private { allow read, write: if isAdmin(); }   // PIN, blocked phones, SMS phone
+
+    // Reviews: anyone can send (hidden until admin approves), only approved are readable
+    match /reviews/{id} {
+      allow read: if isAdmin() || resource.data.ok == true;
+      allow create: if request.resource.data.keys().hasOnly(['id','pid','name','rating','text','ts','ok'])
+        && request.resource.data.ok == false
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.text is string && request.resource.data.text.size() <= 500
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+      allow update, delete: if isAdmin();
+    }
+
+    // Orders: the order id is a long random string (a secret link); only admin can LIST orders.
+    // Customers can create orders but never edit them (status/payment are changed only by admin or the payment backend).
+    match /orders/{id} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if id.matches('^O[A-Z0-9]{20,}$')
+        && request.resource.data.keys().hasOnly(['id','cid','name','phone','address','note','zone','items','goods','delivery','total','days','status','payStatus','pay','preorder','date'])
+        && request.resource.data.status == 'new' && request.resource.data.payStatus == 'pending'
+        && request.resource.data.phone.matches('^[67][0-9]{7}$')
+        && request.resource.data.name.size() <= 80 && request.resource.data.address.size() <= 300
+        && request.resource.data.items.size() >= 1 && request.resource.data.items.size() <= 50
+        && request.resource.data.cid.size() == 36
+        && !(request.resource.data.phone in blockedList());
+      allow update, delete: if isAdmin();
+    }
+
+    // Chat: the customer id (uuid) in the path is the secret; only admin can list all chats
+    match /chats/{cid} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() || (cid.matches('^[a-f0-9-]{36}$')
+        && request.resource.data.keys().hasOnly(['cid','name','phone','upd','unreadA','unreadC','last','req']));
+      allow delete: if isAdmin();
+      match /msgs/{m} {
+        allow get, list: if true;
+        allow create: if isAdmin() || (cid.matches('^[a-f0-9-]{36}$') && request.resource.data.from == 'c'
+          && request.resource.data.keys().hasOnly(['id','from','text','img','pid','kind','ts'])
+          && request.resource.data.text.size() <= 1000 && request.resource.data.img.size() < 400000);
+        allow update, delete: if isAdmin();
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

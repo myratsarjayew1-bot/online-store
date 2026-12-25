@@ -1,13 +1,10 @@
-/* Online Store PWA service worker.
-   Network-first for HTML and same-origin static assets.
-   Never intercept Firebase reserved endpoints or third-party requests. */
-const CACHE_NAME = "online-store-pwa-v2";
+const CACHE_NAME = "online-store-pwa-v3";
 const APP_SHELL = [
-  "/",
-  "/index.html",
-  "/manifest.json",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png"
+  "./",
+  "./index.html",
+  "./manifest.json",
+  "./icon-192.png",
+  "./icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -35,19 +32,12 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-
-  // Keep Firebase Hosting reserved endpoints and admin pages out of this cache.
-  if (url.pathname.startsWith("/__/") ||
-      url.pathname === "/admin.html" ||
-      url.pathname.startsWith("/api/")) return;
-
-  // Do not cache dynamic or query-string requests (e.g. payment return URLs).
+  if (url.pathname.startsWith("/__/") || url.pathname === "/admin.html" || url.pathname.startsWith("/api/")) return;
   if (url.search) return;
 
   const isNavigation = request.mode === "navigate";
   const isStaticAsset = /\.(?:css|js|png|jpg|jpeg|webp|svg|woff2?)$/i.test(url.pathname);
-
-  if (!isNavigation && !isStaticAsset && url.pathname !== "/manifest.json") return;
+  if (!isNavigation && isStaticAsset && !url.pathname.endsWith("/manifest.json")) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
@@ -61,9 +51,10 @@ self.addEventListener("fetch", (event) => {
       const cached = await cache.match(request);
       if (cached) return cached;
       if (isNavigation) {
-        return (await cache.match("/index.html")) || Response.error();
+        return (await cache.match("./index.html")) || Response.error();
       }
       return Response.error();
     }
   })());
 });
+

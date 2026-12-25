@@ -1,8 +1,15 @@
-const CACHE_NAME = "online-store-pwa-v3";
+
+const CACHE_NAME = "online-store-pwa-v4";
+
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
+  "./shop.css",
+  "./data.js",
+  "./firebase-config.js",
+  "./store.js",
+  "./app.js",
   "./icon-192.png",
   "./icon-512.png"
 ];
@@ -10,51 +17,59 @@ const APP_SHELL = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then(cache => cache.addAll(APP_SHELL))
       .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(
-        keys.filter((key) => key.startsWith("online-store-pwa-") && key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
+    caches.keys().then(keys =>
+      Promise.all(
+        keys
+          .filter(key =>
+            key.startsWith("online-store-pwa-") &&
+            key !== CACHE_NAME
+          )
+          .map(key => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
+
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/__/") || url.pathname === "/admin.html" || url.pathname.startsWith("/api/")) return;
-  if (url.search) return;
 
-  const isNavigation = request.mode === "navigate";
-  const isStaticAsset = /\.(?:css|js|png|jpg|jpeg|webp|svg|woff2?)$/i.test(url.pathname);
-  if (!isNavigation && isStaticAsset && !url.pathname.endsWith("/manifest.json")) return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
 
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    try {
-      const response = await fetch(request);
-      if (response && response.ok && response.type === "basic") {
-        cache.put(request, response.clone()).catch(() => {});
+      try {
+        const response = await fetch(request);
+
+        if (response.ok && response.type === "basic") {
+          cache.put(request, response.clone()).catch(() => {});
+        }
+
+        return response;
+      } catch (error) {
+        const cached = await cache.match(request);
+
+        if (cached) return cached;
+
+        if (request.mode === "navigate") {
+          return cache.match("./index.html") ||
+            Response.error();
+        }
+
+        return Response.error();
       }
-      return response;
-    } catch (error) {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      if (isNavigation) {
-        return (await cache.match("./index.html")) || Response.error();
-      }
-      return Response.error();
-    }
-  })());
+    })()
+  );
 });
-

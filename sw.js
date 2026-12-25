@@ -1,7 +1,7 @@
 /* Online Store PWA service worker.
    Network-first for HTML and same-origin static assets.
    Never intercept Firebase reserved endpoints or third-party requests. */
-const CACHE_NAME = "online-store-pwa-v1";
+const CACHE_NAME = "online-store-pwa-v2";
 const APP_SHELL = [
   "/",
   "/index.html",

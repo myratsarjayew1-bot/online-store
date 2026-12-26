@@ -1,0 +1,9 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.myratsarjayew1_bot.twa",
+        "sha256_cert_fingerprints": ["00:14:2F:18:12:5C:83:51:D7:8D:F0:02:58:BD:49:DF:F3:69:10:72:B5:C1:21:5D:8A:0E:E7:01:D9:4F:B6:68"]
+      }
+    }]
+

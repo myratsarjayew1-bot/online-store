@@ -1,3 +1,8 @@
-/* Leave as null on Firebase Hosting: the site reads its Firebase settings automatically from /__/firebase/init.json.
-   Only if you host somewhere else, replace null with the real config object copied from Firebase console. */
-window.FIREBASE_CONFIG = null;
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBoTI1-N6gNaOLySZnUKSomOrbz_3RI6Iw",
+  authDomain: "online-store-80192.firebaseapp.com",
+  projectId: "online-store-80192",
+  storageBucket: "online-store-80192.firebasestorage.app",
+  messagingSenderId: "560856872199",
+  appId: "1:560856872199:web:2e37b4c375ac37a4f601a2"
+};

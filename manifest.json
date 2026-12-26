@@ -1,25 +1,25 @@
 
 {
-  "id": "./",
+  "id": "/online-store/",
   "name": "Online Store",
   "short_name": "Online Store",
   "description": "Turkmenistanda onlayn sowda platformasy",
   "lang": "tk",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/online-store/",
+  "scope": "/online-store/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ffffff",
   "theme_color": "#16853a",
   "icons": [
     {
-      "src": "./icon-192.png",
+      "src": "https://myratsarjayew1-bot.github.io/online-store/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon-512.png",
+      "src": "https://myratsarjayew1-bot.github.io/online-store/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

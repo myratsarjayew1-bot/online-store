@@ -3,15 +3,15 @@
     "rules": "firestore.rules"
   },
   "hosting": {
-    "public": "public",
+    "public": ".",
     "ignore": [
       "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
+      "/.*",
+      "/node_modules/"
     ],
     "headers": [
       {
-        "source": "**/*.@(html|js|css)",
+        "source": "/*.@(html|js|css)",
         "headers": [
           {
             "key": "Cache-Control",

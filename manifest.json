@@ -1,25 +1,25 @@
 
 {
-  "id": "/online-store/",
+  "id": "/",
   "name": "Online Store",
   "short_name": "Online Store",
-  "description": "Turkmenistanda onlayn sowda platformasy",
+  "description": "Turkmenistanda amatly bahadan harytlary onlayn satyn almak platformasy.",
   "lang": "tk",
-  "start_url": "/online-store/",
-  "scope": "/online-store/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ffffff",
   "theme_color": "#16853a",
   "icons": [
     {
-      "src": "https://myratsarjayew1-bot.github.io/online-store/icon-192.png",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://myratsarjayew1-bot.github.io/online-store/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

@@ -74,6 +74,73 @@ settings:function(){return db.doc("settings/public").get().then(function(d){var 
 saveSettings:function(s){var a={},b={};Object.keys(s).forEach(function(k){(PRIV.indexOf(k)>-1?b:a)[k]=s[k]});return Promise.all([db.doc("settings/public").set(a),db.doc("settings/private").set(b)])},
 products:function(){return list(db.collection("products"))},
 saveProduct:function(p){return list(db.collection("products")).then(function(cur){var n=cur.reduce(function(m,x){return Math.max(m,x.id)},0),b=db.batch();(Array.isArray(p)?p:[p]).forEach(function(x){if(!x.ts)x.ts=Date.now();if(!x.id)x.id=++n;chk(x);b.set(db.collection("products").doc(String(x.id)),x)});return b.commit()})},
+importProductsBatch:function(items,opts,onProgress){
+  opts=opts||{};
+  var arr=Array.isArray(items)?items:[];
+  var res={total:arr.length,added:0,skipped:0,duplicateIds:[],errors:[],batchesCommitted:0};
+  if(!arr.length)return Promise.resolve(res);
+  return db.collection("products").get().then(function(snap){
+    var existing={};
+    snap.docs.forEach(function(d){existing[String(d.id)]=true;});
+    var seenInFile={};
+    var toWrite=[];
+    arr.forEach(function(raw){
+      var rowNum=raw&&raw._row?raw._row:0;
+      if(!raw||raw._invalid){
+        res.errors.push({row:rowNum,id:raw&&raw.id||"",reason:(raw&&raw._errors&&raw._errors.join(", "))||"Nädogry setir"});
+        return;
+      }
+      var id=String(raw.id||"").trim();
+      if(!id){
+        res.errors.push({row:rowNum,id:"",reason:"ID boş"});
+        return;
+      }
+      if(seenInFile[id]){
+        res.skipped++;
+        if(res.duplicateIds.indexOf(id)<0)res.duplicateIds.push(id);
+        return;
+      }
+      seenInFile[id]=true;
+      if(existing[id]&&!opts.overwrite){
+        res.skipped++;
+        if(res.duplicateIds.indexOf(id)<0)res.duplicateIds.push(id);
+        return;
+      }
+      var doc=Object.assign({},raw);
+      delete doc._row;delete doc._invalid;delete doc._errors;
+      doc.id=id;
+      if(!doc.ts)doc.ts=Date.now();
+      try{chk(doc);toWrite.push(doc);}
+      catch(e){res.errors.push({row:rowNum,id:id,reason:e&&e.message||"Ölçeg çägi"});}
+    });
+    var CHUNK=350,totalChunks=Math.ceil(toWrite.length/CHUNK),idx=0;
+    function nextChunk(){
+      if(idx>=totalChunks)return Promise.resolve(res);
+      var slice=toWrite.slice(idx,idx+CHUNK);
+      var b=db.batch();
+      var batchDocs=[];
+      slice.forEach(function(doc){
+        b.set(db.collection("products").doc(String(doc.id)),doc);
+        batchDocs.push(doc);
+      });
+      return b.commit().then(function(){
+        res.added+=batchDocs.length;
+        res.batchesCommitted++;
+        idx+=CHUNK;
+        if(typeof onProgress=="function")onProgress({done:Math.min(idx,toWrite.length),total:toWrite.length,batch:res.batchesCommitted,batches:totalChunks});
+        return nextChunk();
+      }).catch(function(err){
+        batchDocs.forEach(function(doc){
+          res.errors.push({row:0,id:doc.id,reason:"Batch ýalňyşlygy: "+(err&&err.message||"")});
+        });
+        idx+=CHUNK;
+        if(typeof onProgress=="function")onProgress({done:Math.min(idx,toWrite.length),total:toWrite.length,batch:res.batchesCommitted,batches:totalChunks});
+        return nextChunk();
+      });
+    }
+    return nextChunk();
+  });
+},
 deleteProduct:function(id){return db.collection("products").doc(String(id)).delete()},
 categories:function(){return list(db.collection("categories")).then(function(r){return r.length?r.sort(function(a,b){return(a.ord||0)-(b.ord||0)}):SAMPLE_CATEGORIES})},
 saveCategories:function(a){return list(db.collection("categories")).then(function(cur){var b=db.batch();cur.forEach(function(c){b.delete(db.collection("categories").doc(c.id))});a.forEach(function(c,i){b.set(db.collection("categories").doc(c.id),Object.assign({},c,{ord:i}))});return b.commit()})},
@@ -103,6 +170,17 @@ pay:function(id){return apiPlain("POST","pay?orderId="+encodeURIComponent(id))},
 localDump:function(){return{products:rd("shop.products",null),categories:rd("shop.categories",null),ads:rd("shop.ads",null),settings:rd("shop.settings",null),orders:rd("shop.orders",[])}},
 putOrders:function(a){if(mode!="fb")return ok();var b=db.batch();a.forEach(function(o){b.set(db.collection("orders").doc(o.id),o)});return b.commit()}};
 Object.keys(L).forEach(function(n){S[n]=function(){var t=mode=="fb"?F:mode=="api"?A:L;return(t[n]||L[n]).apply(null,arguments)}});
-S.ready=initFb().then(function(){return apiPlain("GET","pay-status").then(function(j){info.pay=!!j.enabled}).catch(function(){})}).catch(function(){
- return fetch("/api/ping",{cache:"no-store"}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){if(j&&j.ok){mode="api";info=j}}).catch(function(){})});
-return S})();
+S.importProductsBatch=function(items,opts,onProgress){
+  if(mode=="fb")return F.importProductsBatch(items,opts,onProgress);
+  var arr=Array.isArray(items)?items:[],res={total:arr.length,added:0,skipped:0,duplicateIds:[],errors:[],batchesCommitted:0};
+  var cur=col("products",SAMPLE_PRODUCTS).slice(),map={};
+  cur.forEach(function(x){map[String(x.id)]=1;});
+  arr.forEach(function(raw){
+    var rowNum=raw&&raw._row?raw._row:0;
+    if(!raw||raw._invalid){res.errors.push({row:rowNum,id:raw&&raw.id||"",reason:"Nädogry setir"});return;}
+    var id=String(raw.id||"").trim();
+    if(!id){res.errors.push({row:rowNum,id:"",reason:"ID boş"});return;}
+    if(map[id]&&!(opts&&opts.overwrite)){res.skipped++;if(res.duplicateIds.indexOf(id)<0)res.duplicateIds.push(id);return;}
+    var doc=Object.assign({},raw);delete doc._row;delete doc._invalid;delete doc._errors;
+    var idx=cur.findIndex(function(x){return String(x.id)==id;});
+    if(idx>=0)cur[idx]=do

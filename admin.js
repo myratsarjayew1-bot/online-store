@@ -1,6 +1,7 @@
 /* Admin panel. Uses ONLY Store (store.js). API mode = real login (server). Local mode = demo PIN (not real security). */
 (function(){
 var $=function(i){return document.getElementById(i)},tab="dash",P=[],C=[],O=[],A=[],R=[],CT=[],S={},E=null,EI=[],AD=[],ACT=null,ATH=null,pending=null;
+var X_STATE=null,X_REPORT=null,X_PROGRESS=null,X_AUTO_ID=true,X_BUSY=false;
 var TABS=[["dash","Baş sahypa"],["prod","Harytlar"],["cat","Kategoriýalar"],["ord","Sargytlar"],["cus","Müşderiler"],["chat","Habarlaşmalar"],["ads","Reklama"],["rev","Teswirler"],["set","Sazlamalar"]];
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function toast(m){var d=$("tt");d.textContent=m;d.className="tt on";setTimeout(function(){d.className="tt"},1800)}
@@ -11,15 +12,126 @@ function load(){return Promise.all([Store.products(),Store.categories(),Store.ad
 function nav(){var un=CT.reduce(function(n,c){return n+(c.unread||0)},0),nw=O.filter(function(o){return o.status=="new"}).length,pr=R.filter(function(x){return!x.ok}).length;
 return '<h2>Online Store</h2>'+TABS.map(function(t){var b=t[0]=="chat"&&un?un:t[0]=="ord"&&nw?nw:t[0]=="rev"&&pr?pr:0;return '<button class="'+(tab==t[0]?'on':'')+'" data-t="'+t[0]+'">'+t[1]+(b?'<b>'+b+'</b>':'')+'</button>'}).join("")+'<a href="index.html" target="_blank">↗ Dükan</a>'}
 function draw(){$("sb").innerHTML=nav();var v={dash:dash,prod:prod,cat:cats,ord:ords,cus:cus,chat:chats,ads:ads,rev:revs,set:sets}[tab]();$("v").innerHTML=v;if(tab=="chat")paintThread()}
+function normKey(k){return String(k||"").toLowerCase().replace(/\s+/g," ").trim()}
+function pickCol(row,keys){
+  var map={};Object.keys(row||{}).forEach(function(k){map[normKey(k)]=row[k];});
+  for(var i=0;i<keys.length;i++){var v=map[normKey(keys[i])];if(v!==undefined&&String(v).trim()!=="")return v;}
+  return "";
+}
+function splitList(val){
+  if(Array.isArray(val))return val.map(function(x){return String(x||"").trim()}).filter(Boolean);
+  return String(val||"").split(/[,;\n|]+/).map(function(x){return x.trim()}).filter(Boolean);
+}
+function parseExcelRows(buf){
+  if(typeof XLSX=="undefined")throw new Error("XLSX kitaphanasy ýüklenmedi");
+  var wb=XLSX.read(buf,{type:"array"});
+  var sheetName=wb.SheetNames[0];
+  if(!sheetName)throw new Error("Excel sahypasy tapylmady");
+  var ws=wb.Sheets[sheetName];
+  var rows=XLSX.utils.sheet_to_json(ws,{defval:""});
+  var existingIds={};
+  P.forEach(function(p){existingIds[String(p.id).trim()]=true;});
+  var fileIds={};
+  var maxNum=P.reduce(function(m,p){var n=parseInt(p.id,10);return !isNaN(n)&&String(n)==String(p.id).trim()?Math.max(m,n):m;},1000);
+  var items=[],dupDb=[],dupFile=[],invalidRows=[];
+  rows.forEach(function(row,idx){
+    var rowNum=idx+2;
+    var rawId=String(pickCol(row,["ID","Id","id","Kod","Code"])).trim();
+    var name=String(pickCol(row,["Ady","Name","Product","Haryt","Title"])).trim();
+    var catRaw=String(pickCol(row,["Kategoriýa","Category","Kategoriýasy","Cat"])).trim();
+    var yuanRaw=pickCol(row,["Yuan","Yuan price","Yuan bahasy","CNY"]);
+    var priceRaw=pickCol(row,["Satylýan baha","Bahasy","Price","Manat bahasy","TMT"]);
+    var oldRaw=pickCol(row,["Köne baha","Old price","Compare price"]);
+    var stockRaw=pickCol(row,["Stock","Quantity","Stok sany","Kans"]);
+    var colors=splitList(pickCol(row,["Reňk","Colors","Reňki","Color"]));
+    var sizes=splitList(pickCol(row,["Ölçeg","Sizes","Ölçegi","Size"]));
+    var imgs=splitList(pickCol(row,["Surat URL","Surat","Image","Image URL","Imgs"]));
+    var desc=String(pickCol(row,["Düşündiriş","Description","Desc"])).trim();
+    if(!rawId&&!name&&!priceRaw&&!imgs.length)return;
+    var id=rawId;
+    if(!id&&X_AUTO_ID){maxNum++;id=String(maxNum);}
+    var errs=[];
+    if(!id)errs.push("ID boş");
+    if(!name)errs.push("Ady boş");
+    var price=Number(String(priceRaw).replace(/[^\d.-]/g,""));
+    if(!(price>0))errs.push("Satylýan baha nädogry");
+    var yuan=Number(String(yuanRaw).replace(/[^\d.-]/g,""));
+    if(isNaN(yuan))yuan=0;
+    var oldPrice=oldRaw!==""?Number(String(oldRaw).replace(/[^\d.-]/g,"")):price;
+    if(isNaN(oldPrice)||oldPrice<=0)oldPrice=price;
+    var stock=stockRaw!==""?Math.max(0,parseInt(String(stockRaw).replace(/[^\d-]/g,""),10)||0):0;
+    var catMatch=C.filter(function(c){return String(c.id).toLowerCase()==catRaw.toLowerCase()||String(c.n).toLowerCase()==catRaw.toLowerCase()})[0];
+    var catId=catMatch?catMatch.id:(C[0]?C[0].id:"c1");
+    if(id){
+      if(fileIds[id]){if(dupFile.indexOf(id)<0)dupFile.push(id);}
+      else fileIds[id]=true;
+      if(existingIds[id]){if(dupDb.indexOf(id)<0)dupDb.push(id);}
+    }
+    var item={
+      _row:rowNum,
+      _invalid:errs.length>0,
+      _errors:errs,
+      id:id,
+      n:name,
+      c:catId,
+      d:desc,
+      yuanPrice:yuan,
+      p:isNaN(price)?0:price,
+      o:oldPrice,
+      stock:stock,
+      colors:colors,
+      sizes:sizes,
+      imgs:imgs,
+      e:"🎁",
+      bg:"#e8f0fe",
+      s:0,
+      ts:Date.now()+idx
+    };
+    items.push(item);
+    if(errs.length)invalidRows.push({row:rowNum,id:id,reasons:errs.join(", ")});
+  });
+  return {sheetName:sheetName,items:items,dupDb:dupDb,dupFile:dupFile,invalidRows:invalidRows};
+}
+function excelBox(){
+  var h="";
+  if(X_STATE){
+    var s=X_STATE;
+    var allDups=[].concat(s.dupDb,s.dupFile.filter(function(x){return s.dupDb.indexOf(x)<0}));
+    h+='<div class="bx"><h3>Excel import öňünden syn ('+esc(s.fileName)+' · '+esc(s.sheetName)+')</h3>'+
+      '<p>Jemi setir: <b>'+s.items.length+'</b> · Ýalňyş setir: <b>'+s.invalidRows.length+'</b> · Gaýtalanýan ID: <b>'+allDups.length+'</b></p>'+
+      (allDups.length?'<p style="color:#c0392b">Duýduryş: Gaýtalanýan ID-ler geçirilmez (pozulmaz): '+esc(allDups.slice(0,25).join(", "))+'</p>':'')+
+      (s.invalidRows.length?'<p style="color:#c0392b">Ýalňyş hatarlar: '+esc(s.invalidRows.slice(0,15).map(function(x){return "#"+x.row+" ("+x.reasons+")"}).join("; "))+'</p>':'')+
+      '<label><input type="checkbox" data-a="xautoid"'+(X_AUTO_ID?' checked':'')+'> Boş ID-leri awtomatik döret</label><br><br>'+
+      '<table><tr><th>Setir</th><th>ID</th><th>Ady</th><th>Yuan</th><th>Baha</th><th>Stock</th><th>Ýagdaý</th></tr>'+
+      s.items.slice(0,10).map(function(x){
+        var isDup=s.dupDb.indexOf(x.id)>=0||s.dupFile.indexOf(x.id)>=0;
+        return '<tr><td>'+x._row+'</td><td>'+esc(x.id)+'</td><td>'+esc(x.n)+'</td><td>'+esc(x.yuanPrice)+'</td><td>'+esc(x.p)+'</td><td>'+esc(x.stock)+'</td><td>'+(x._invalid?'Ýalňyş':isDup?'Gaýtalanýar':'Taýýar')+'</td></tr>';
+      }).join("")+'</table><br>'+
+      '<button class="btn" data-a="xconfirm"'+(X_BUSY?' disabled':'')+'>Tassykla we Firebase-e import et</button> '+
+      '<button class="btn o" data-a="xcancel"'+(X_BUSY?' disabled':'')+'>Ýatyr</button></div>';
+  }
+  if(X_PROGRESS){
+    h+='<div class="bx"><b>Excel import gidýär:</b> '+X_PROGRESS.done+' / '+X_PROGRESS.total+' (topar '+X_PROGRESS.batch+' / '+X_PROGRESS.batches+')</div>';
+  }
+  if(X_REPORT){
+    var r=X_REPORT;
+    h+='<div class="bx"><h3>Excel import netijesi</h3>'+
+      '<p>Üstünlikli goşuldy: <b>'+r.added+'</b> · Geçirilmedi (gaýtalanan/ýalňyş): <b>'+(r.skipped+r.errors.length)+'</b> (gaýtalanan: '+r.skipped+', ýalňyş: '+r.errors.length+')</p>'+
+      (r.duplicateIds&&r.duplicateIds.length?'<p class="mu">Gaýtalanan ID-ler: '+esc(r.duplicateIds.slice(0,30).join(", "))+'</p>':'')+
+      (r.errors&&r.errors.length?'<p class="mu">Ýalňyş hatarlar: '+esc(r.errors.slice(0,25).map(function(e){return (e.row?"#"+e.row:"ID:"+e.id)+" ("+e.reason+")"}).join("; "))+'</p>':'')+
+      '</div>';
+  }
+  return h;
+}
 function dash(){var rev=O.filter(function(o){return o.status!="cancelled"}).reduce(function(s,o){return s+(o.total||0)},0),ph={};O.forEach(function(o){ph[o.phone]=1});
 var seed=Store.mode!="local"&&!P.length?'<div class="bx"><b>Taýýar maglumat ýok.</b><br><button class="btn" data-a="seed">Mysal maglumatlary ýükle (harytlar, kategoriýalar, reklama)</button></div>':'';
 return '<h1>Baş sahypa</h1>'+seed+'<div class="cds"><div class="st"><b>'+O.length+'</b><small>Umumy sargyt</small></div><div class="st"><b>'+O.filter(function(o){return o.status=="new"}).length+'</b><small>Täze sargyt</small></div><div class="st"><b>'+money(rev)+'</b><small>Girdeji (ýatyrylmadyk)</small></div><div class="st"><b>'+Object.keys(ph).length+'</b><small>Müşderi</small></div><div class="st"><b>'+P.length+'</b><small>Haryt</small></div><div class="st"><b>'+P.filter(function(p){return!(p.stock>0)}).length+'</b><small>Elde ýok haryt</small></div><div class="st"><b>'+CT.reduce(function(n,c){return n+(c.unread||0)},0)+'</b><small>Täze habar</small></div></div>'+
 '<div class="bx"><h3>Soňky sargytlar</h3>'+(O.length?'<table>'+O.slice(-5).reverse().map(function(o){return '<tr><td>#'+esc(o.id)+'</td><td>'+esc(o.name)+'</td><td>'+money(o.total||0)+'</td><td><span class="chip">'+stl(o.status)+'</span></td></tr>'}).join("")+'</table>':'<p class="mu">Heniz sargyt ýok.</p>')+'</div>'+
-'<div class="bx"><h3>Maglumat göçürmek (backup)</h3><button class="btn o" data-a="bk">Backup (JSON) ýükle</button><label class="btn o">JSON faýldan import<input type="file" id="imp" accept="application/json" hidden></label>'+(Store.mode!="local"?'<button class="btn" data-a="imploc">Şu brauzerdäki köne (demo) maglumatlary göçür</button>':'')+'</div><div class="bx mu">Reanim: '+(Store.mode=="fb"?'Firebase (umumy maglumat bazasy). Online töleg: '+(Store.payments?'birikdirilen':'birikdirilmedik')+'.':Store.mode=="api"?'Serwer (maglumatlar bazasy). SMS: '+(Store.info.sms?'birikdirilen':'birikdirilmedik')+'. Online töleg: birikdirilmedik.':'DEMO (diňe şu brauzer). Hakyky ulanmak üçin serwer birikdirilmeli.')+'</div>'}
+'<div class="bx"><h3>Maglumat göçürmek (backup)</h3><button class="btn o" data-a="bk">Backup (JSON) ýükle</button><label class="btn o">JSON faýldan import<input type="file" id="imp" accept="application/json" hidden></label><label class="btn o">Excel import (.xlsx / .xls)<input type="file" id="ximp" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden></label>'+(Store.mode!="local"?'<button class="btn" data-a="imploc">Şu brauzerdäki köne (demo) maglumatlary göçür</button>':'')+'</div>'+excelBox()+'<div class="bx mu">Reanim: '+(Store.mode=="fb"?'Firebase (umumy maglumat bazasy). Online töleg: '+(Store.payments?'birikdirilen':'birikdirilmedik')+'.':Store.mode=="api"?'Serwer (maglumatlar bazasy). SMS: '+(Store.info.sms?'birikdirilen':'birikdirilmedik')+'. Online töleg: birikdirilmedik.':'DEMO (diňe şu brauzer). Hakyky ulanmak üçin serwer birikdirilmeli.')+'</div>'}
 function fl(l,id,v,t,w){return '<label'+(w?' class="w2"':'')+'>'+l+'<input id="'+id+'" type="'+(t||"text")+'" value="'+esc(v)+'"></label>'}
-function prod(){var e=E||{};return '<h1>Harytlar</h1><div class="bx"><h3>'+(e.id?'Harydy üýtget #'+e.id:'Täze haryt')+'</h3><div class="f">'+fl("Ady","pn",e.n)+'<label>Kategoriýa<select id="pc">'+C.map(function(c){return '<option value="'+esc(c.id)+'"'+(c.id==e.c?' selected':'')+'>'+esc(c.n)+'</option>'}).join("")+'</select></label>'+fl("Bahasy","pp",e.p,"number")+fl("Köne baha (arzanladyş üçin)","po",e.o,"number")+fl("Stock sany (0 = elde ýok)","ps",e.stock,"number")+fl("Emoji (surat ýok bolsa)","pe",e.e)+fl("Reňkler (otur bilen)","pcl",e.colors)+fl("Ölçegler (otur bilen)","psz",e.sizes)+'<label class="w2">Düşündiriş<textarea id="pd" rows="4">'+esc(e.d)+'</textarea></label><label class="w2">Suratlar (6 çenli)<input type="file" id="pf" accept="image/*" multiple></label></div><div class="thr">'+EI.map(function(u,i){return '<div><img src="'+esc(u)+'" alt=""><button data-a="rmimg" data-i="'+i+'">✕</button></div>'}).join("")+'</div><button class="btn" data-a="psave">Ýatda sakla</button>'+(e.id?'<button class="btn o" data-a="pcancel">Ýatyr</button>':'')+'</div><div class="bx">'+(P.length?P.slice().reverse().map(function(p){var c=C.filter(function(x){return x.id==p.c})[0];return '<div class="row">'+((p.imgs||[])[0]?'<img class="th" src="'+esc(p.imgs[0])+'" alt="">':'<div class="e">'+esc(p.e||"🎁")+'</div>')+'<div class="t"><b>'+esc(p.n)+'</b><br><small class="mu">'+esc(c?c.n:"—")+' · '+money(p.p)+(p.o>p.p?' (köne '+p.o+')':'')+' · stock '+(p.stock||0)+'</small></div><span class="chip'+(p.stock>0?'':' r')+'">'+(p.stock>0?'Elde bar':'Elde ýok')+'</span><button class="mini" data-a="pedit" data-i="'+p.id+'">Üýtget</button><button class="mini r" data-a="pdel" data-i="'+p.id+'">Poz</button></div>'}).join(""):'<p class="mu">Haryt ýok.</p>')+'</div>'}
+function prod(){var e=E||{};return '<h1>Harytlar</h1><div class="bx"><h3>'+(e.id?'Harydy üýtget #'+e.id:'Täze haryt')+'</h3><div class="f">'+fl("Ady","pn",e.n)+'<label>Kategoriýa<select id="pc">'+C.map(function(c){return '<option value="'+esc(c.id)+'"'+(c.id==e.c?' selected':'')+'>'+esc(c.n)+'</option>'}).join("")+'</select></label>'+fl("Bahasy","pp",e.p,"number")+fl("Köne baha (arzanladyş üçin)","po",e.o,"number")+fl("Stock sany (0 = elde ýok)","ps",e.stock,"number")+fl("Emoji (surat ýok bolsa)","pe",e.e)+fl("Reňkler (otur bilen)","pcl",Array.isArray(e.colors)?e.colors.join(", "):e.colors)+fl("Ölçegler (otur bilen)","psz",Array.isArray(e.sizes)?e.sizes.join(", "):e.sizes)+'<label class="w2">Düşündiriş<textarea id="pd" rows="4">'+esc(e.d)+'</textarea></label><label class="w2">Suratlar (6 çenli)<input type="file" id="pf" accept="image/*" multiple></label></div><div class="thr">'+EI.map(function(u,i){return '<div><img src="'+esc(u)+'" alt=""><button data-a="rmimg" data-i="'+i+'">✕</button></div>'}).join("")+'</div><button class="btn" data-a="psave">Ýatda sakla</button>'+(e.id?'<button class="btn o" data-a="pcancel">Ýatyr</button>':'')+'</div><div class="bx">'+(P.length?P.slice().reverse().map(function(p){var c=C.filter(function(x){return x.id==p.c})[0];return '<div class="row">'+((p.imgs||[])[0]?'<img class="th" src="'+esc(p.imgs[0])+'" alt="">':'<div class="e">'+esc(p.e||"🎁")+'</div>')+'<div class="t"><b>'+esc(p.n)+'</b><br><small class="mu">'+esc(c?c.n:"—")+' · '+money(p.p)+(p.o>p.p?' (köne '+p.o+')':'')+' · stock '+(p.stock||0)+'</small></div><span class="chip'+(p.stock>0?'':' r')+'">'+(p.stock>0?'Elde bar':'Elde ýok')+'</span><button class="mini" data-a="pedit" data-i="'+p.id+'">Üýtget</button><button class="mini r" data-a="pdel" data-i="'+p.id+'">Poz</button></div>'}).join(""):'<p class="mu">Haryt ýok.</p>')+'</div>'}
 function cats(){return '<h1>Kategoriýalar</h1><div class="bx">'+C.map(function(c,i){return '<div class="row"><input style="width:70px" data-ce="'+i+'" value="'+esc(c.e)+'" aria-label="emoji"><input class="t" data-cn="'+i+'" value="'+esc(c.n)+'"><button class="mini r" data-a="cdel" data-i="'+i+'">Poz</button></div>'}).join("")+'<button class="btn o" data-a="cadd">+ Täze kategoriýa</button><button class="btn" data-a="csave">Ýatda sakla</button></div>'}
-function ords(){return '<h1>Sargytlar</h1>'+(O.length?O.slice().reverse().map(function(o){var st=o.status=="confirmed"?"preparing":o.status;return '<div class="bx"><b>#'+esc(o.id)+'</b> · '+esc((o.date||"").slice(0,16).replace("T"," "))+(o.preorder?' <span class="chip r">Sargyt bilen getirilýär</span>':'')+(o.pay=="online"?' <span class="chip">Online töleg</span>':'')+mm(o)+'<br>'+esc(o.name)+' · <a href="tel:'+esc(o.phone)+'">'+esc(o.phone)+'</a><br><small class="mu">'+esc(o.address)+(o.note?' · Bellik: '+esc(o.note):'')+'</small>'+(o.items||[]).map(function(i){return '<div class="row"><div class="t">'+esc(i.n)+' × '+i.q+'</div><b>'+(i.p?money(i.p*i.q):"—")+'</b></div>'}).join("")+'<div class="row"><div class="t">Eltip bermek ('+(o.days||"?")+' gün)</div><b>'+money(o.delivery||0)+'</b></div><div class="row"><div class="t"><b>Jemi</b></div><b>'+money(o.total||0)+'</b></div>'+(o.preorder?'<div class="f"><label>Jemi baha (ylalaşylan)<input type="number" id="ot'+esc(o.id)+'" value="'+(o.total||0)+'"></label></div><button class="btn o" data-a="otot" data-i="'+esc(o.id)+'">Bahany ýatda sakla</button>':'')+'<div class="f"><label>Ýagdaýy<select data-os="'+esc(o.id)+'">'+STATUSES.map(function(s){return '<option value="'+s[0]+'"'+(s[0]==st?' selected':'')+'>'+s[1]+'</option>'}).join("")+'</select></label><label>Töleg ýagdaýy<select data-op="'+esc(o.id)+'">'+[["pending","Töleg garaşylýar"],["paid","Töleg üstünlikli"],["failed","Töleg şowsuz"],["cancelled","Töleg ýatyryldy"]].map(function(s){return '<option value="'+s[0]+'"'+(s[0]==(o.payStatus||"pending")?' selected':'')+'>'+s[1]+'</option>'}).join("")+'</select></label></div><button class="btn r" data-a="odel" data-i="'+esc(o.id)+'">Poz</button></div>'}).join(""):'<p class="mu">Heniz sargyt ýok.</p>')}
+function ords(){return '<h1>Sargytlar</h1>'+(O.length?O.slice().reverse().map(function(o){var st=o.status=="confirmed"?"preparing":o.status;return '<div class="bx"><b>#'+esc(o.id)+'</b> · '+esc((o.date||"").slice(0,16).replace("T"," "))+(o.preorder?' <span class="chip r">Sargyt bilen getirilýär</span>':'')+(o.pay=="online"?' <span class="chip">Online töleg</span>':'')+mm(o)+'<br>'+esc(o.name)+' · <a href="tel:'+esc(o.phone)+'">'+esc(o.phone)+'</a><br><small class="mu">'+esc(o.address)+(o.note?' · Bellik: '+esc(o.note):'')+'</small>'+(o.items||[]).map(function(i){return '<div class="row"><div class="t">'+esc(i.n)+' × '+i.q+'</div><b>'+(i.p?money(i.p*i.q):"—")+'</b></div>'}).join("")+'<div class="row"><div class="t">Eltip bermek ('+(o.days||"?")+' gün)</div><b>'+money(o.delivery||0)+'</b></div><div class="row"><div class="t"><b>Jemi</b></div><b>'+money(o.total||0)+'</b></div>'+(o.preorder?'<div class="f"><label>Jemi baha (ylalaşylan)<input type="number" id="ot'+esc(o.id)+'" value="'+(o.total||0)+'"></label></div><button class="btn o" data-a="otot" data-i="'+esc(o.id)+'">Bahany ýatda sakla</button>':'')+'<div class="f"><label>Ýagdaýy<select data-os="'+esc(o.id)+'">'+STATUSES.map(function(s){return '<option value="'+s[0]+'"'+(s[0]==st?' selected':'')+'>'+s[1]+'</option>'}).join("")+'</select></label><label>Töleg ýagdaýy<select data-op="'+esc(o.id)+'">'+[["pending","Töleg garaşylýar"],["paid","Töleg üstünlikli"],["failed","Töleg şowsuz"],["cancelled","Töleg ýatyryldy"]].map(function(s){return '<option value="'+s[0]+'"'+(s[0]==(o.payStatus||"pending")?' selected':'')+'>'+s[1]+'</option>'}).join("")+'</select></label></div><button class="btn r" data-a="odel" data-i="'+esc(o.id)+'">Poz</button></div>'}).join(""):'<p class="mu">Heniz sargyt ýok.</p>'}
 function cus(){var m={};O.forEach(function(o){var c=m[o.phone]||(m[o.phone]={n:o.name,ph:o.phone,k:0,s:0,d:""});c.k++;if(o.status!="cancelled")c.s+=o.total||0;c.d=o.date>c.d?o.date:c.d});CT.forEach(function(t){if(t.phone&&!m[t.phone])m[t.phone]={n:t.name,ph:t.phone,k:0,s:0,d:""}});var l=Object.keys(m).map(function(k){return m[k]});
 return '<h1>Müşderiler</h1><div class="bx">'+(l.length?'<table><tr><th>Ady</th><th>Telefon</th><th>Sargyt</th><th>Jemi</th></tr>'+l.map(function(c){return '<tr><td>'+esc(c.n)+'</td><td>'+esc(c.ph)+'</td><td>'+c.k+'</td><td>'+money(c.s)+'</td></tr>'}).join("")+'</table>':'<p class="mu">Heniz müşderi ýok.</p>')+'<p class="mu">Müşderiler sargyt ýa-da habar iberende şu ýere düşýär.</p></div>'}
 function chats(){return '<h1>Habarlaşmalar</h1><div class="chat"><div class="bx cl">'+(CT.length?CT.map(function(c){return '<div class="row" data-a="cth" data-i="'+esc(c.cid)+'"><div class="t"><b>'+esc(c.name||"Myhman")+'</b>'+(c.req?' <span class="chip r">sargyt</span>':'')+'<br><small class="mu">'+esc(c.phone||"")+' · '+esc((c.last||"").slice(0,30))+'</small></div>'+(c.unread?'<b class="chip r">'+c.unread+'</b>':'')+'</div>'}).join(""):'<p class="mu">Heniz habar ýok.</p>')+'</div><div class="bx"><div class="cm" id="cmx">'+(ACT?"":'<p class="mu">Gepleşik saýlaň</p>')+'</div>'+(ACT?'<div class="f"><label class="w2">Jogap<textarea id="rep" rows="2"></textarea></label></div><button class="btn" data-a="repsend">Iber</button>':'')+'</div></div>'}
@@ -28,56 +140,4 @@ function openThread(cid){ACT=cid;Store.adminChat(cid).then(function(t){ATH=t;Sto
 function ads(){return '<h1>Reklama</h1><div class="bx mu">Reklamanyň görnüşi (dizaýny) üýtgemeýär; diňe aşakdaky maglumatlar täzelenýär. "Baş banner" slaýder bolup görünýär, "Aşaky banner" bolsa esasy sahypanyň aşagynda.</div>'+AD.map(function(a,i){return '<div class="bx"><div class="f"><label>Ýeri<select data-ak="place" data-ai="'+i+'"><option value="hero"'+(a.place=="hero"?' selected':'')+'>Baş banner (slaýder)</option><option value="promo"'+(a.place=="promo"?' selected':'')+'>Aşaky banner</option></select></label><label>Başlyk<input data-ak="title" data-ai="'+i+'" value="'+esc(a.title)+'"></label><label class="w2">Düşündiriş<input data-ak="text" data-ai="'+i+'" value="'+esc(a.text)+'"></label><label>Düwme ýazgysy<input data-ak="btn" data-ai="'+i+'" value="'+esc(a.btn)+'"></label><label>Düwme salgysy (# ýa-da https://)<input data-ak="url" data-ai="'+i+'" value="'+esc(a.url)+'"></label><label>Başlanýan sene<input type="date" data-ak="from" data-ai="'+i+'" value="'+esc(a.from)+'"></label><label>Gutarýan sene<input type="date" data-ak="to" data-ai="'+i+'" value="'+esc(a.to)+'"></label><label>Surat<input type="file" accept="image/*" data-af="'+i+'"></label><label>Işjeň<input type="checkbox" data-ak="on" data-ai="'+i+'"'+(a.on?' checked':'')+'></label></div>'+(a.img?'<div class="thr"><div><img src="'+esc(a.img)+'" alt=""><button data-a="aimg" data-i="'+i+'">✕</button></div></div>':'')+'<button class="mini" data-a="aup" data-i="'+i+'">↑</button><button class="mini" data-a="adn" data-i="'+i+'">↓</button><button class="mini r" data-a="adel" data-i="'+i+'">Poz</button></div>'}).join("")+'<button class="btn o" data-a="aadd">+ Täze reklama</button><button class="btn" data-a="asave">Hemmesini ýatda sakla</button>'}
 function revs(){return '<h1>Teswirler</h1><div class="bx">'+(R.length?R.slice().reverse().map(function(x){var p=P.filter(function(q){return q.id==x.pid})[0];return '<div class="row"><div class="t"><b>'+esc(x.name)+'</b> · '+x.rating+'★ · <small class="mu">'+esc(p?p.n:"")+'</small><br>'+esc(x.text)+'</div><span class="chip'+(x.ok?'':' r')+'">'+(x.ok?'Görkezilýär':'Garaşylýar')+'</span><button class="mini" data-a="rok" data-i="'+esc(x.id)+'" data-v="'+(x.ok?0:1)+'">'+(x.ok?'Gizle':'Tassykla')+'</button><button class="mini r" data-a="rdel" data-i="'+esc(x.id)+'">Poz</button></div>'}).join(""):'<p class="mu">Teswir ýok.</p>')+'</div>'}
 function sets(){var so=S.social||{},tg=so.telegram||{},tk=so.tiktok||{};return '<h1>Sazlamalar</h1><div class="bx"><h3>Dükan</h3><div class="f">'+fl("Dükanyň ady","s_shopName",S.shopName)+fl("Şygar (logotip aşagyndaky ýazgy)","s_tagline",S.tagline)+fl("Walýuta","s_currency",S.currency)+fl("WhatsApp/telefon","s_contactPhone",S.contactPhone)+fl("E-poçta","s_email",S.email)+'<label class="w2">Biz barada<textarea id="s_about" rows="3">'+esc(S.about)+'</textarea></label></div></div>'+
-'<div class="bx"><h3>Sosial media</h3><div class="f">'+fl("Telegram salgysy (https://t.me/...)","s_tg",tg.url)+'<label>Telegram düwmesi görünsin<input type="checkbox" id="s_tgon"'+(tg.on!==false?' checked':'')+'></label>'+fl("TikTok salgysy (https://www.tiktok.com/@...)","s_tk",tk.url)+'<label>TikTok düwmesi görünsin<input type="checkbox" id="s_tkon"'+(tk.on!==false?' checked':'')+'></label></div><p class="mu">Salgy boş bolsa, düwme sahypada görünmeýär.</p></div>'+
-'<div class="bx"><h3>Eltip bermek we sargyt düzgünleri</h3><div class="f">'+fl("Elde bar haryt: eltip bermek (gün)","s_inDays",S.inDays,"number")+fl("Sargyt bilen getirilýän haryt (gün)","s_outDays",S.outDays,"number")+(S.zones||[]).map(function(z,i){return fl("Eltip bermek: "+z[1]+" ("+(S.currency||"TMT")+")","s_z"+i,z[4],"number")}).join("")+fl("Gadagan telefonlar (8 san, otur bilen)","s_blocked",(S.blocked||[]).join(","),"text",1)+'</div></div>'+
-'<div class="bx"><h3>Töleg we SMS</h3><div class="f"><label>Nagt töleg<input type="checkbox" id="s_cash"'+(S.payCash!==false?' checked':'')+'></label><label>Online töleg (bank birikdirilende)<input type="checkbox" id="s_online"'+(S.payOnline?' checked':'')+'></label>'+fl("Meniň telefonym (SMS üçin, 8 san)","s_adminPhone",S.adminPhone)+'<label>Müşderä SMS<input type="checkbox" id="s_smsc"'+(S.smsCustomer?' checked':'')+'></label>'+fl("Demo PIN (diňe serwersiz)","s_pin",S.pin)+'</div><p class="mu">SMS we online töleg serwer tarapynda birikdirilýär; bu bellikler olar birikdirilmedik bolsa täsir etmeýär.</p></div><button class="btn" data-a="ssave">Sazlamalary ýatda sakla</button>'}
-function V(id){return $(id).value}function CK(id){return $(id).checked}
-function ssave(){var n=Object.assign({},S);n.shopName=V("s_shopName");n.tagline=V("s_tagline");n.currency=V("s_currency");n.contactPhone=V("s_contactPhone");n.email=V("s_email");n.about=V("s_about");n.social={telegram:{url:V("s_tg").trim(),on:CK("s_tgon")},tiktok:{url:V("s_tk").trim(),on:CK("s_tkon")}};n.inDays=+V("s_inDays")||1;n.outDays=+V("s_outDays")||7;n.zones=(S.zones||[]).map(function(z,i){var c=z.slice();c[4]=+V("s_z"+i)||0;return c});n.blocked=V("s_blocked").split(",").map(function(x){return x.trim()}).filter(Boolean);n.payCash=CK("s_cash");n.payOnline=CK("s_online");n.adminPhone=V("s_adminPhone").trim();n.smsCustomer=CK("s_smsc");n.pin=V("s_pin")||"1234";Store.saveSettings(n).then(function(){toast("Ýatda saklandy");return load()}).catch(function(){toast("Ýalňyşlyk")})}
-function mm(o){if(o.preorder)return"";var e=0;(o.items||[]).forEach(function(i){var p=P.filter(function(x){return x.id==i.id})[0];e+=(p?p.p:i.p)*i.q});return e!=o.goods?' <span class="chip r">Baha gabat gelenok!</span>':''}
-function norm(d){if(d&&(d["shop.products"]!=null||d["shop.categories"]!=null||d["shop.settings"]!=null||d["shop.orders"]!=null)){var j=function(k){try{return JSON.parse(d[k])}catch(e){return null}};d={products:j("shop.products"),categories:j("shop.categories"),ads:j("shop.ads"),settings:j("shop.settings"),orders:j("shop.orders")||[]}}
-var cats=(Array.isArray(d.categories)&&d.categories.length)?d.categories:C;if(Array.isArray(d.products))d.products=d.products.map(function(p){p=Object.assign({},p);if(p.img&&!(p.imgs&&p.imgs.length))p.imgs=[p.img];delete p.img;p.imgs=p.imgs||[];if(!cats.some(function(c){return c.id==p.c})){var m=cats.filter(function(c){return c.n==p.c})[0];p.c=m?m.id:(cats[cats.length-1]||{id:"c9"}).id}if(p.stock==null)p.stock=10;if(p.o==null)p.o=p.p;return p});if(Array.isArray(d.orders))d.orders=d.orders.filter(function(o){return o&&o.id&&o.items});return d}
-function doImport(d){d=norm(d);var p=Promise.resolve();if(Array.isArray(d.products)&&d.products.length)p=p.then(function(){return Store.saveProduct(d.products)});if(Array.isArray(d.categories)&&d.categories.length)p=p.then(function(){return Store.saveCategories(d.categories)});if(Array.isArray(d.ads)&&d.ads.length)p=p.then(function(){return Store.saveAds(d.ads)});if(d.settings)p=p.then(function(){return Store.saveSettings(Object.assign({},S,d.settings))});if(Array.isArray(d.orders)&&d.orders.length)p=p.then(function(){return Store.putOrders(d.orders)});p.then(function(){toast("Import tamamlandy");return load()}).catch(function(e){toast("Import ýalňyşlygy: "+(e&&e.message||""))})}
-function psave(){var o=Object.assign({bg:"#e8f0fe",s:0},E||{});o.n=V("pn").trim();o.c=V("pc");o.p=+V("pp")||0;o.o=+V("po")||o.p;o.stock=+V("ps")||0;o.e=V("pe")||o.e||"🎁";o.colors=V("pcl");o.sizes=V("psz");o.d=V("pd");o.imgs=EI.slice();if(JSON.stringify(o.imgs).length>800000){toast('Suratlar köp ýa-da uly: azaldyň');return}if(!o.n||!o.p){toast("Ady we bahasy hökman");return}if(!o.ts)o.ts=Date.now();Store.saveProduct(o).then(function(){E=null;EI=[];toast("Ýatda saklandy");return load()}).catch(function(){toast("Ýalňyşlyk")})}
-function go(p){return p.then(load).catch(function(e){toast("Ýalňyşlyk: "+(e&&e.message||""))})}
-document.addEventListener("click",function(e){var el=e.target.closest("[data-t],[data-a]");if(!el)return;var d=el.dataset,i=d.i;
-if(d.t){tab=d.t;if(tab=="ads")AD=JSON.parse(JSON.stringify(A));draw();if(tab!="ads")load().catch(function(){});return}
-var a=d.a;
-if(a=="seed"){go(Store.saveProduct(SAMPLE_PRODUCTS).then(function(){return Store.saveCategories(SAMPLE_CATEGORIES)}).then(function(){return Store.saveAds(SAMPLE_ADS)}))}
-else if(a=="psave")psave();
-else if(a=="pcancel"){E=null;EI=[];draw()}
-else if(a=="pedit"){E=P.filter(function(p){return p.id==i})[0];EI=(E.imgs||[]).slice();draw();scrollTo(0,0)}
-else if(a=="pdel"){if(confirm("Haryt pozulsynmy?"))go(Store.deleteProduct(i))}
-else if(a=="rmimg"){EI.splice(+i,1);draw()}
-else if(a=="cadd"){C.push({id:"c"+Date.now().toString(36),n:"",e:"🎁"});draw()}
-else if(a=="cdel"){if(confirm("Kategoriýa pozulsynmy?")){C.splice(+i,1);draw()}}
-else if(a=="csave"){var l=C.filter(function(c){return c.n.trim()});go(Store.saveCategories(l))}
-else if(a=="odel"){if(confirm("Sargyt pozulsynmy?"))go(Store.deleteOrder(i))}
-else if(a=="otot"){go(Store.updateOrder(i,{total:+$("ot"+i).value||0}))}
-else if(a=="cth"){openThread(i)}
-else if(a=="repsend"){var t=V("rep").trim();if(!t)return;Store.adminReply(ACT,t).then(function(){$("rep").value="";openThread(ACT)}).catch(function(){toast("Iberilmedi")})}
-else if(a=="aadd"){AD.push({id:"a"+Date.now().toString(36),place:"hero",title:"",text:"",btn:"",url:"#",img:"",on:true,from:"",to:""});draw()}
-else if(a=="adel"){AD.splice(+i,1);draw()}
-else if(a=="aup"&&+i>0){var x=AD.splice(+i,1)[0];AD.splice(+i-1,0,x);draw()}
-else if(a=="adn"&&+i<AD.length-1){var y=AD.splice(+i,1)[0];AD.splice(+i+1,0,y);draw()}
-else if(a=="aimg"){AD[+i].img="";draw()}
-else if(a=="asave"){go(Store.saveAds(AD))}
-else if(a=="rok"){go(Store.updateReview(i,{ok:d.v=="1"}))}
-else if(a=="rdel"){if(confirm("Teswir pozulsynmy?"))go(Store.deleteReview(i))}
-else if(a=="bk"){var bl=new Blob([JSON.stringify({products:P,categories:C,ads:A,reviews:R,settings:S,orders:O})],{type:"application/json"}),ln=document.createElement("a");ln.href=URL.createObjectURL(bl);ln.download="online-store-backup.json";ln.click()}
-else if(a=="imploc"){var dd=Store.localDump();if(!dd.products&&!dd.categories&&!dd.ads){toast("Bu brauzerde köne maglumat tapylmady");return}if(confirm("Bu brauzerdäki harytlar, kategoriýalar, reklamalar we sargytlar Firebase-e göçürilsinmi?"))doImport(dd)}
-else if(a=="login"){var fb=Store.mode=="fb";Store.login($("lpw").value,fb?$("lem").value:undefined).then(load).catch(function(){loginForm("Giriş şowsuz. Maglumatlary barlaň.")})}
-else if(a=="ssave")ssave()});
-document.addEventListener("input",function(e){var t=e.target,d=t.dataset;if(d.cn!=null)C[+d.cn].n=t.value;if(d.ce!=null)C[+d.ce].e=t.value;if(d.ak)AD[+d.ai][d.ak]=t.type=="checkbox"?t.checked:t.value});
-document.addEventListener("change",function(e){var t=e.target,d=t.dataset;
-if(d.os)go(Store.updateOrder(d.os,{status:t.value}));if(d.op)go(Store.updateOrder(d.op,{payStatus:t.value}));
-if(d.ak&&t.type=="checkbox")AD[+d.ai][d.ak]=t.checked;
-if(t.id=="pf"&&t.files.length){var f=[].slice.call(t.files).slice(0,6-EI.length),n=0;if(!f.length)return;f.forEach(function(x){shrink(x,640,function(u){EI.push(u);if(++n==f.length)draw()})})}
-if(t.id=="imp"&&t.files[0]){var fr=new FileReader();fr.onload=function(){try{doImport(JSON.parse(fr.result))}catch(x){toast("Faýl nädogry")}};fr.readAsText(t.files[0])}
-if(d.af!=null&&t.files[0])shrink(t.files[0],1200,function(u){AD[+d.af].img=u;draw()})});
-setInterval(function(){if(tab=="chat"&&ACT)Store.adminChat(ACT).then(function(t){ATH=t;paintThread()});else if(tab=="dash"||tab=="chat")Store.adminChats().then(function(c){CT=c;$("sb").innerHTML=nav()}).catch(function(){});Store.adminOrders().then(function(o){O=o;$("sb").innerHTML=nav()}).catch(function(){})},8000);
-function deny(){document.body.innerHTML='<main style="padding:30px"><p>Giriş gadagan.</p></main>'}
-function loginForm(msg){var fb=Store.mode=="fb";$("sb").innerHTML="";$("v").innerHTML='<div class="bx" style="max-width:380px;margin:40px auto"><h3>Admin giriş</h3>'+(msg?'<p style="color:#c0392b">'+msg+'</p>':'')+'<div class="f">'+(fb?'<label>E-poçta<input id="lem" type="email" autocomplete="username"></label>':'')+'<label>Parol<input id="lpw" type="password" autocomplete="current-password"></label></div><button class="btn" data-a="login">Girmek</button></div>'}
-Store.ready.then(function(){
-if(Store.mode=="local")return Store.settings().then(function(s){try{if(!sessionStorage.getItem("ok")){var x=prompt("Admin PIN (demo)");if(x!==String(s.pin)){deny();return}sessionStorage.setItem("ok","1")}}catch(e){}load()});
-return Store.user().then(function(u){if(Store.mode=="fb"&&!u)return loginForm();return Store.adminOrders().then(load).catch(function(){loginForm(Store.mode=="fb"?"Bu hasap admin däl ýa-da giriş gerek.":"")})})});
-})();
+'<div class="bx"><h3>Sosial media</h3><div class="f">'+fl("Telegram salgysy (https://t.me/...)","s_tg",tg.url)+'<label>Telegram düwmesi görünsin<input ty
